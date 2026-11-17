@@ -35,6 +35,15 @@ jobs:
           du -sh app/src/main/assets/model
           ls app/src/main/assets/model
 
+      - name: 缓存 debug 签名证书
+        # runner 每次都是干净的，AGP 会重新生成 ~/.android/debug.keystore，
+        # 导致同一个 App 前后两次 CI 产物签名不同、装机必须先卸载。
+        # 缓存住这张证书，签名就稳定了（缓存 7 天不用会被清理，届时仍需卸载一次）。
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
+
       - name: 准备 Gradle
         uses: gradle/actions/setup-gradle@v3
         with:

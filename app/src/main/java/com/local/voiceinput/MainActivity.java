@@ -65,12 +65,76 @@ public class MainActivity extends Activity {
         voice.setOnClickListener(v -> launchVoiceSearch());
         root.addView(voice);
 
-        setContentView(root);
+        Button relay = new Button(this);
+        relay.setText("5. 启动 root 中继（PDM 麦克风采集）");
+        relay.setOnClickListener(v -> startRelay());
+        root.addView(relay);
 
+        Button stopRelay = new Button(this);
+        stopRelay.setText("6. 停止 root 中继");
+        stopRelay.setOnClickListener(v -> stopRelay());
+        root.addView(stopRelay);
+
+        // 按钮有 6 个 + 状态行较长，电视机型分辨率下会溢出，套一层 ScrollView
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(root);
+        setContentView(scroll);
         refreshStatus();
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestAudioPermission();
         }
+        autoStartRelay();
+    }
+
+    /** 诊断行之外的临时提示（启动结果等），refreshStatus 时一并显示。 */
+    private String relayNote = "";
+
+    /**
+     * 进界面顺手把中继拉起来：已经跑着就跳过，避免无谓的 binder 事务。
+     * 走后台线程，因为要等新分段落地（最长 30 秒）。
+     */
+    private void autoStartRelay() {
+        if (RelayLauncher.running()) {
+            relayNote = "中继已在运行（" + RelayLauncher.newestName() + "），无需重复启动";
+            refreshStatus();
+            return;
+        }
+        // 用户刚在 App 里按过"停止"：stop 文件还在，尊重这个意图，不乱拉起
+        if (RelayLauncher.STOP_FILE.isFile()) {
+            relayNote = "上次手动停止过（" + RelayLauncher.STOP_FILE + " 仍在），已跳过自动启动；"
+                    + "需要时按「5」重新启动";
+            refreshStatus();
+            return;
+        }
+        relayNote = "自动启动中继…";
+        refreshStatus();
+        new Thread(() -> {
+            final RelayLauncher.Result r = RelayLauncher.start(this);
+            main.post(() -> {
+                relayNote = (r.ok ? "✅ " : "⚠️ ") + r.message;
+                refreshStatus();
+            });
+        }, "relay-autostart").start();
+    }
+
+    private void startRelay() {
+        relayNote = "正在启动中继（等首个分段，最多 30 秒）…";
+        refreshStatus();
+        new Thread(() -> {
+            final RelayLauncher.Result r = RelayLauncher.start(this);
+            main.post(() -> {
+                relayNote = (r.ok ? "✅ " : "⚠️ ") + r.message;
+                refreshStatus();
+            });
+        }, "relay-start").start();
+    }
+
+    private void stopRelay() {
+        boolean ok = RelayLauncher.stop();
+        relayNote = ok ? "已请求停止：本段录完即退出（≤20 秒）"
+                : "写 stop 文件失败（检查存储权限）";
+        refreshStatus();
+        main.postDelayed(this::refreshStatus, 22000L);
     }
 
     private void requestAudioPermission() {
@@ -82,6 +146,11 @@ public class MainActivity extends Activity {
         if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
                 != PackageManager.PERMISSION_GRANTED) {
             need.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+        }
+        // 中继脚本要写到 /sdcard/voice（assets 自带一份，缺失时自动补齐）
+        if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+            need.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
         }
         if (need.isEmpty()) {
             refreshStatus();
@@ -206,13 +275,21 @@ public class MainActivity extends Activity {
         int segs = RootRelaySource.segmentCount();
         long size = RootRelaySource.newestSize();
         boolean relay = RootRelaySource.available();
-        sb.append("root 中继：").append(relay ? "有数据" : "无（未启动采集）")
+        long age = RelayLauncher.newestAgeSec();
+        sb.append("root 中继：").append(relay ? (RelayLauncher.running() ? "运行中" : "已停止") : "无（未启动采集）")
                 .append("  段数=").append(segs)
-                .append("  最新=").append(size / 1024).append("KB").append('\n');
+                .append("  最新=").append(size / 1024).append("KB")
+                .append(age >= 0 ? "（" + age + " 秒前）" : "")
+                .append('\n');
         sb.append("录音来源：").append(relay ? "root 中继（PDM 麦克风）" : "系统 AudioRecord")
                 .append('\n');
 
         sb.append("服务类：").append(LocalRecognitionService.class.getName());
+
+        if (relayNote != null && !relayNote.isEmpty()) {
+            sb.append("\n\n").append(relayNote);
+        }
+
         status.setText(sb.toString());
 
         Log.i(TAG, sb.toString().replace('\n', ' '));

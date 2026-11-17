@@ -78,6 +78,9 @@ public class LocalRecognitionService extends RecognitionService {
         Log.i(TAG, "onStartListening lang=" + lang + " cloud=" + CloudAsr.keyHint());
         stopWorker();
         listening = true;
+        // 中继没在跑就顺手拉一把（不阻塞本次识别）：这样 SmartTube 点麦克风
+        // 不必先手动开诊断页，第二次起就有中继数据可用。
+        RelayLauncher.ensureRunningAsync(this);
         warmUp();   // 趁用户还在说话，后台把本地模型加载好，兜底时几乎零等待
         worker = new Thread(() -> recognize(listener), "voice-recognize");
         worker.start();
