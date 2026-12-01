@@ -26,8 +26,10 @@ public class MainActivity extends Activity {
     private static final String KEY_HOTKEY = "hotkey_on";
 
     private TextView status;
+    private Button relayBtn;
     private Button a11yBtn;
     private Button hotkeyBtn;
+    private boolean relayBusy;
     private boolean a11yBusy;
     private boolean hotkeyBusy;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -52,31 +54,36 @@ public class MainActivity extends Activity {
         status.setPadding(0, pad / 3, 0, pad / 3);
         root.addView(status);
 
-        // 按钮排两列：单列 7 个按钮在 1080p 电视上要滚很久，两列一屏能放下
+        // 按钮统一两列：单列 7 个按钮在 1080p 电视上要滚很久，两列一屏能放下；
+        // 两列铺不满时补一个空白占位，保证左右对齐
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
         grid.setPadding(0, pad / 4, 0, 0);
         root.addView(grid);
 
-        addRow(grid, btn("1 麦克风权限", this::requestAudioPermission),
-                btn("2 解压模型", this::prepareModel));
-        addRow(grid, btn("3 自检识别", this::selfTest),
-                btn("4 语音录入", this::launchVoiceSearch));
-        addRow(grid, btn("5 启动中继", this::startRelay),
-                btn("6 停止中继", this::stopRelay));
-        a11yBtn = btn("7 无障碍：关", this::toggleA11y);
-        hotkeyBtn = btn("8 热键：关", this::toggleHotkey);
-        addRow(grid, a11yBtn, hotkeyBtn);
-        addRow(grid, btn("9 刷新状态", this::refreshStatus), null);
+        relayBtn = btn("5 中继：关", this::toggleRelay);
+        a11yBtn = btn("6 无障碍：关", this::toggleA11y);
+        hotkeyBtn = btn("7 热键：关", this::toggleHotkey);
+
+        addGrid(grid,
+                btn("1 麦克风权限", this::requestAudioPermission),
+                btn("2 解压模型", this::prepareModel),
+                btn("3 自检识别", this::selfTest),
+                btn("4 语音录入", this::launchVoiceSearch),
+                relayBtn,
+                a11yBtn,
+                hotkeyBtn);
+        // 刷新是全局操作，单独占满一行
+        addFullRow(grid, btn("8 刷新状态", this::refreshStatus));
 
         TextView legend = new TextView(this);
         legend.setTextSize(12f);
         legend.setPadding(0, pad / 4, 0, 0);
-        legend.setText("4 = 点麦克风；5/6 = PDM 中继；7 = Chrome 回填用的无障碍；"
-                + "8 = 长按方向下 1.2 秒唤起语音（全局）");
+        legend.setText("4 = 点麦克风；5 = PDM 中继开关；6 = Chrome 回填用的无障碍；"
+                + "7 = 长按方向下 1.2 秒唤起语音（全局）");
         root.addView(legend);
 
-        // 按钮有 6 个 + 状态行较长，电视机型分辨率下会溢出，套一层 ScrollView
+        // 状态行较长，小分辨率机型仍可能溢出，套一层 ScrollView
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(root);
         setContentView(scroll);
@@ -104,7 +111,7 @@ public class MainActivity extends Activity {
         // 用户刚在 App 里按过"停止"：stop 文件还在，尊重这个意图，不乱拉起
         if (RelayLauncher.STOP_FILE.isFile()) {
             relayNote = "上次手动停止过（" + RelayLauncher.STOP_FILE + " 仍在），已跳过自动启动；"
-                    + "需要时按「5」重新启动";
+                    + "需要时按「5 中继」重新启动";
             refreshStatus();
             return;
         }
@@ -119,24 +126,49 @@ public class MainActivity extends Activity {
         }, "relay-autostart").start();
     }
 
-    private void startRelay() {
-        relayNote = "正在启动中继（等首个分段，最多 30 秒）…";
+    private void toggleRelay() {
+        if (relayBusy) {
+            Log.i(TAG, "relay toggle ignored (busy)");
+            return;
+        }
+        relayBusy = true;
+        relayBtn.setEnabled(false);
+        // 已请求停止（stop 文件在）但分段还没停更新时，算"未运行"，
+        // 此时再点一次就是重新拉起，start 脚本会自己清掉 stop 文件
+        final boolean running = RelayLauncher.running() && !RelayLauncher.STOP_FILE.isFile();
+        relayNote = running ? "正在停止中继…" : "正在启动中继（等首个分段，最多 30 秒）…";
         refreshStatus();
         new Thread(() -> {
-            final RelayLauncher.Result r = RelayLauncher.start(this);
-            main.post(() -> {
-                relayNote = (r.ok ? "✅ " : "⚠️ ") + r.message;
-                refreshStatus();
-            });
-        }, "relay-start").start();
+            if (running) {
+                final boolean ok = RelayLauncher.stop();
+                main.post(() -> {
+                    relayNote = ok ? "已请求停止：本段录完即退出（≤20 秒）"
+                            : "写 stop 文件失败（检查存储权限）";
+                    relayBusy = false;
+                    relayBtn.setEnabled(true);
+                    refreshStatus();
+                    // 进程退出 + 45 秒无新分段才算真正停，两次刷新覆盖这个窗口
+                    main.postDelayed(this::refreshStatus, 22000L);
+                    main.postDelayed(this::refreshStatus, 50000L);
+                });
+            } else {
+                final RelayLauncher.Result r = RelayLauncher.start(this);
+                main.post(() -> {
+                    relayNote = (r.ok ? "✅ " : "⚠️ ") + r.message;
+                    relayBusy = false;
+                    relayBtn.setEnabled(true);
+                    refreshStatus();
+                });
+            }
+        }, "relay-toggle").start();
     }
 
-    private void stopRelay() {
-        boolean ok = RelayLauncher.stop();
-        relayNote = ok ? "已请求停止：本段录完即退出（≤20 秒）"
-                : "写 stop 文件失败（检查存储权限）";
-        refreshStatus();
-        main.postDelayed(this::refreshStatus, 22000L);
+    /** 中继按钮文字：开启中 / 停止中 / 关。 */
+    private String relayLabel() {
+        if (!RelayLauncher.running()) {
+            return "5 中继：关";
+        }
+        return RelayLauncher.STOP_FILE.isFile() ? "5 中继：停止中" : "5 中继：开";
     }
 
     private void requestAudioPermission() {
@@ -260,17 +292,46 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    /** 两个按钮等宽并排；right 传 null 就是占半行的单按钮。 */
+    /** 固定行高（px）：默认 48dp 的 minHeight 会把按钮行撑出屏。 */
+    private int rowHeight() {
+        return (int) (42 * getResources().getDisplayMetrics().density);
+    }
+
+    /**
+     * 按两列铺按钮；按钮个数是单数时最后一个格子放空白占位，
+     * 保证每行左右等宽、上下对齐。以后加按钮只管往这里传，不用管奇偶。
+     */
+    private void addGrid(LinearLayout parent, Button... cells) {
+        for (int i = 0; i < cells.length; i += 2) {
+            Button left = cells[i];
+            Button right = (i + 1 < cells.length) ? cells[i + 1] : null;
+            addRow(parent, left, right);
+        }
+    }
+
+    /** 整行一个按钮（用于按 8 刷新状态这类全局操作）。 */
+    private void addFullRow(LinearLayout parent, Button b) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        parent.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        row.addView(b, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, rowHeight()));
+    }
+
+    /** 两个按钮等宽并排；right 传 null 时右侧补空白占位（保持左按钮只有半行宽）。 */
     private void addRow(LinearLayout parent, Button left, Button right) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         parent.addView(row, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        // 固定行高，别让默认 48dp 的 minHeight 把 4 行按钮撑出屏
-        int h = (int) (42 * getResources().getDisplayMetrics().density);
-        row.addView(left, new LinearLayout.LayoutParams(0, h, 1f));
+        row.addView(left, new LinearLayout.LayoutParams(0, rowHeight(), 1f));
         if (right != null) {
-            row.addView(right, new LinearLayout.LayoutParams(0, h, 1f));
+            row.addView(right, new LinearLayout.LayoutParams(0, rowHeight(), 1f));
+        } else {
+            android.view.View blank = new android.view.View(this);
+            blank.setVisibility(android.view.View.INVISIBLE);
+            row.addView(blank, new LinearLayout.LayoutParams(0, rowHeight(), 1f));
         }
     }
 
@@ -415,11 +476,14 @@ public class MainActivity extends Activity {
         }
 
         status.setText(sb.toString());
+        if (relayBtn != null && !relayBusy) {
+            relayBtn.setText(relayLabel());
+        }
         if (a11yBtn != null) {
-            a11yBtn.setText(PasteService.ready() ? "7 无障碍：开" : "7 无障碍：关");
+            a11yBtn.setText(PasteService.ready() ? "6 无障碍：开" : "6 无障碍：关");
         }
         if (hotkeyBtn != null) {
-            hotkeyBtn.setText(hotkeyOn() ? "8 热键：开" : "8 热键：关");
+            hotkeyBtn.setText(hotkeyOn() ? "7 热键：开" : "7 热键：关");
         }
 
         Log.i(TAG, sb.toString().replace('\n', ' '));
