@@ -37,7 +37,7 @@ final class CloudAsr {
 
     private static final String TAG = "VoskCloud";
     /** TeleSpeech 先回来后，再多等 SenseVoice 这么久拿更准的结果。 */
-    private static final long SENSE_GRACE_MS = 700;
+    private static final long SENSE_GRACE_MS = 400;
 
     private CloudAsr() { }
 

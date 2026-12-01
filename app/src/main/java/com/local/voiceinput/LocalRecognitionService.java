@@ -50,7 +50,7 @@ public class LocalRecognitionService extends RecognitionService {
      * 实测硅基流动的排队延迟波动很大（同一接口 0.6s ~ 21s），
      * 语音搜索不能让人干等，所以卡一个上限，宁可给本地结果。
      */
-    private static final int CLOUD_BUDGET_MS = 3500;
+    private static final int CLOUD_BUDGET_MS = 2200;         // 竞速总预算：到点就用手上的结果
     private static final int CLOUD_READ_TIMEOUT_MS = 9000;   // HTTP 自身超时，比预算宽，便于晚到也记账
 
     // 本地兜底路径（Vosk）用的参数：这条麦克风电平很低，必须放大到正常录音电平，
