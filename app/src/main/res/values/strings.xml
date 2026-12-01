@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">本地语音识别</string>
+    <string name="paste_service_desc">把语音识别结果写入当前输入框（Chrome 网页搜索用）</string>
 </resources>

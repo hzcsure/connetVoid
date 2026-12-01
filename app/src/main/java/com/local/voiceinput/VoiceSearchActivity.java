@@ -1,11 +1,14 @@
 package com.local.voiceinput;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -18,6 +21,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * 语音录入界面。
@@ -47,7 +53,23 @@ public class VoiceSearchActivity extends Activity {
     private int attempt;
     private int busyRetry;
     private boolean finished;
+    private boolean downHeld;
+    private long lastOkAt;
+    private long lastDownAt;
+    private Runnable autoFinishTask;
+    private String pendingText;
+    private String debugResult;
     private String lastPartial = "";
+
+    /** 「确认 → 下」两次按键之间允许的最大间隔。 */
+    private static final long SEQ_WINDOW_MS = 1500L;
+
+    /**
+     * 这些调用方能调起界面、也能收下 setResult 的结果，但不会把文本交给它的输入框，
+     * 需要我们用剪贴板 + 无障碍补救。目前只有 Chrome 实测有这个问题。
+     */
+    private static final Set<String> PASTE_FALLBACK_PKGS =
+            new HashSet<>(Arrays.asList("com.android.chrome"));
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -60,10 +82,29 @@ public class VoiceSearchActivity extends Activity {
             if (prompt == null || prompt.isEmpty()) prompt = "请说出要搜索的内容";
             lastPartial = prompt;
         }
-        Log.i(TAG, "started from " + (it == null ? "?" : it.getAction()) + " lang=" + lang);
+        Log.i(TAG, "started from " + (it == null ? "?" : it.getAction()) + " lang=" + lang
+                + " caller=" + getCallingActivity() + " callerPkg=" + getCallingPackage());
+
+        // 调试入口：装上 adb 就能把整条回填链路跑一遍，不用每次都对着电视说话
+        //   adb shell am start -n com.local.voiceinput/.VoiceSearchActivity --es debug_result "测试文字"
+        if (it != null && it.hasExtra("debug_result") && isDebuggable()) {
+            debugResult = it.getStringExtra("debug_result");
+        }
 
         buildUi();
-        main.postDelayed(this::startListening, 250);
+        if (debugResult != null) {
+            main.postDelayed(() -> {
+                ArrayList<String> one = new ArrayList<>();
+                one.add(debugResult);
+                deliver(one);
+            }, 500);
+        } else {
+            main.postDelayed(this::startListening, 250);
+        }
+    }
+
+    private boolean isDebuggable() {
+        return (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
     }
 
     private void buildUi() {
@@ -215,17 +256,92 @@ public class VoiceSearchActivity extends Activity {
     private void deliver(ArrayList<String> list) {
         if (finished) return;
         finished = true;
+        final String text = list.get(0);
         Intent out = new Intent();
         out.putStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS, list);
         setResult(RESULT_OK, out);
-        Log.i(TAG, "deliver: " + list.get(0));
+
+        // 回填兜底：Chrome 收得到 RESULT_OK 却不写进网页输入框（实测 16:41:53），
+        // 对这类调用方改用"剪贴板 + 无障碍写入"。其余应用保持原样，避免重复输入。
+        final String callerPkg = getCallingPackage();
+        final boolean fallback = debugResult != null
+                || (callerPkg != null && PASTE_FALLBACK_PKGS.contains(callerPkg));
+        Log.i(TAG, "deliver: " + text + " -> result OK, caller=" + getCallingActivity()
+                + " pkg=" + callerPkg + " fallback=" + fallback);
+
+        if (fallback) {
+            copyToClipboard(text);
+            pendingText = text;
+        }
+
         main.post(() -> {
             titleView.setText("识别结果：");
-            bodyView.setText(list.get(0));
-            hintView.setText("");
+            bodyView.setText(text);
+            hintView.setText(fallback ? "稍后自动回填；急着用就按【确认】再按【下】" : "");
         });
-        // 停留一下让人看清识别成什么，再回给调用方
-        main.postDelayed(this::finish, 1200);
+        // 停留一下让人看清识别成什么，再回给调用方。
+        // Chrome 这类调用方多留一点时间，好让「确认 → 下」按得进来。
+        autoFinishTask = () -> {
+            Log.i(TAG, "auto finish");
+            finish();
+            if (pendingText != null) schedulePaste(pendingText, 700);
+        };
+        // 调试入口下多留 8 秒，方便用 adb 逐条发按键验证组合键
+        main.postDelayed(autoFinishTask, debugResult != null ? 8000 : (fallback ? 2400 : 1200));
+    }
+
+    /**
+     * 遥控器「确认 + 下」= 立即回填。两种按法都收：
+     * 同时按住（真组合键），以及 1.5 秒内先后按（遥控器上更好操作）。
+     */
+    private boolean hitConfirmCombo(int keyCode) {
+        long now = SystemClock.uptimeMillis();
+        boolean isOk = keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+                || keyCode == KeyEvent.KEYCODE_ENTER
+                || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER;
+        boolean ok = false;
+        if (isOk) {
+            ok = downHeld || (now - lastDownAt) <= SEQ_WINDOW_MS;
+            lastOkAt = now;
+        } else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+            ok = (now - lastOkAt) <= SEQ_WINDOW_MS;
+            lastDownAt = now;
+        }
+        if (ok) Log.i(TAG, "confirm combo: key=" + keyCode + " downHeld=" + downHeld);
+        return ok;
+    }
+
+    /** 立即关界面并回填（不等自动计时）。 */
+    private void confirmNow() {
+        if (autoFinishTask == null) return;
+        main.removeCallbacks(autoFinishTask);
+        autoFinishTask = null;
+        Log.i(TAG, "chord confirm -> paste now");
+        finish();
+        if (pendingText != null) schedulePaste(pendingText, 700);
+    }
+
+    private void copyToClipboard(String text) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("voice", text));
+        } catch (Throwable t) {
+            Log.w(TAG, "clipboard failed", t);
+        }
+    }
+
+    private void schedulePaste(final String text, long delayMs) {
+        // 用独立的 Handler：onDestroy 会清掉 main 上的回调，
+        // 而这次粘贴必须活到 finish 之后、Chrome 重新拿到焦点的时候。
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            Log.i(TAG, "inject paste (delay=" + delayMs + "ms)");
+            // 首选 root 注入：不需要无障碍权限，实测 Chrome omnibox 能吃到 KEYCODE_PASTE
+            KeyPaste.injectAsync(() -> {
+                // root 链不通（TvService 被停用等）时才退到无障碍，避免两条路都写一遍造成重复
+                Log.w(TAG, "root paste failed, try accessibility");
+                if (PasteService.ready()) PasteService.pasteAsync(text);
+            });
+        }, delayMs);
     }
 
     private void showFailure(int error) {
@@ -258,12 +374,37 @@ public class VoiceSearchActivity extends Activity {
             cancelByUser();
             return true;
         }
+        if (autoFinishTask != null) {
+            // 结果已出、还没关界面：这里判断「确认 + 下」
+            boolean hit = hitConfirmCombo(keyCode);
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) downHeld = true;
+            if (hit) {
+                confirmNow();
+                return true;
+            }
+            Log.i(TAG, "key ignored (result showing): " + keyCode);
+            return true;
+        }
         return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+            downHeld = false;
+        }
+        return super.onKeyUp(keyCode, event);
     }
 
     private void cancelByUser() {
         Log.i(TAG, "cancel by user");
         finished = true;
+        if (autoFinishTask != null) {
+            // 用户主动放弃，别再让定时器到点回填
+            main.removeCallbacks(autoFinishTask);
+            autoFinishTask = null;
+            pendingText = null;
+        }
         destroyRecognizer();
         setResult(RESULT_CANCELED);
         finish();

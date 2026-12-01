@@ -281,7 +281,7 @@ public final class RelayLauncher {
     }
 
     /** 执行命令并返回合并后的输出；进程起不来返回 null。 */
-    private static String exec(String... cmd) {
+    static String exec(String... cmd) {
         Process p = null;
         try {
             p = new ProcessBuilder(cmd).redirectErrorStream(true).start();

@@ -68,6 +68,22 @@
             </intent-filter>
         </service>
 
+        <!-- 关键 3：回填兜底。Chrome 网页语音搜索虽然能调起本界面、我们也正常
+             setResult(RESULT_OK)，但网页输入框收不到文本（Chrome 侧链路断了）。
+             这个无障碍服务负责把识别结果直接写进焦点输入框。
+             只对 Chrome 生效，见 VoiceSearchActivity.PASTE_FALLBACK_PKGS。 -->
+        <service
+            android:name=".PasteService"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_paste" />
+        </service>
+
     </application>
 
 </manifest>

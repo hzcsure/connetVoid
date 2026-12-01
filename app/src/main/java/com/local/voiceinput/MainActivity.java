@@ -2,6 +2,7 @@ package com.local.voiceinput;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -12,6 +13,7 @@ import android.util.Log;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
 
@@ -74,6 +76,18 @@ public class MainActivity extends Activity {
         stopRelay.setText("6. 停止 root 中继");
         stopRelay.setOnClickListener(v -> stopRelay());
         root.addView(stopRelay);
+
+        // Chrome 网页语音回填要靠无障碍服务；系统升级/重装有时会把开关清掉，留个入口
+        Button a11y = new Button(this);
+        a11y.setText("7. 无障碍回填开关（Chrome 回填" + (PasteService.ready() ? "已就绪）" : "未开启）"));
+        a11y.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            } catch (Throwable t) {
+                Toast.makeText(this, "打不开无障碍设置：" + t, Toast.LENGTH_LONG).show();
+            }
+        });
+        root.addView(a11y);
 
         // 按钮有 6 个 + 状态行较长，电视机型分辨率下会溢出，套一层 ScrollView
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
