@@ -2,7 +2,6 @@ package com.local.voiceinput;
 
 import android.Manifest;
 import android.app.Activity;
-import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -13,7 +12,6 @@ import android.util.Log;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.io.File;
 
@@ -25,6 +23,8 @@ public class MainActivity extends Activity {
     private static final int REQ_VOICE = 1002;
 
     private TextView status;
+    private Button a11yBtn;
+    private boolean a11yBusy;
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean modelReady = false;
 
@@ -34,60 +34,39 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (24 * getResources().getDisplayMetrics().density);
-        root.setPadding(pad, pad, pad, pad);
+        int pad = (int) (18 * getResources().getDisplayMetrics().density);
+        root.setPadding(pad, pad / 2, pad, pad / 2);
 
         TextView title = new TextView(this);
         title.setText("本地语音识别服务");
-        title.setTextSize(22f);
+        title.setTextSize(20f);
         root.addView(title);
 
         status = new TextView(this);
-        status.setTextSize(15f);
-        status.setPadding(0, pad / 2, 0, pad / 2);
+        status.setTextSize(14f);
+        status.setPadding(0, pad / 3, 0, pad / 3);
         root.addView(status);
 
-        Button grant = new Button(this);
-        grant.setText("1. 授予麦克风权限");
-        grant.setOnClickListener(v -> requestAudioPermission());
-        root.addView(grant);
+        // 按钮排两列：单列 7 个按钮在 1080p 电视上要滚很久，两列一屏能放下
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        grid.setPadding(0, pad / 4, 0, 0);
+        root.addView(grid);
 
-        Button prep = new Button(this);
-        prep.setText("2. 解压识别模型");
-        prep.setOnClickListener(v -> prepareModel());
-        root.addView(prep);
+        addRow(grid, btn("1 麦克风权限", this::requestAudioPermission),
+                btn("2 解压模型", this::prepareModel));
+        addRow(grid, btn("3 自检识别", this::selfTest),
+                btn("4 语音录入", this::launchVoiceSearch));
+        addRow(grid, btn("5 启动中继", this::startRelay),
+                btn("6 停止中继", this::stopRelay));
+        a11yBtn = btn("7 无障碍：关", this::toggleA11y);
+        addRow(grid, a11yBtn, btn("8 刷新状态", this::refreshStatus));
 
-        Button test = new Button(this);
-        test.setText("3. 自检：录 5 秒并识别");
-        test.setOnClickListener(v -> selfTest());
-        root.addView(test);
-
-        Button voice = new Button(this);
-        voice.setText("4. 打开语音录入界面（等同 SmartTube 点麦克风）");
-        voice.setOnClickListener(v -> launchVoiceSearch());
-        root.addView(voice);
-
-        Button relay = new Button(this);
-        relay.setText("5. 启动 root 中继（PDM 麦克风采集）");
-        relay.setOnClickListener(v -> startRelay());
-        root.addView(relay);
-
-        Button stopRelay = new Button(this);
-        stopRelay.setText("6. 停止 root 中继");
-        stopRelay.setOnClickListener(v -> stopRelay());
-        root.addView(stopRelay);
-
-        // Chrome 网页语音回填要靠无障碍服务；系统升级/重装有时会把开关清掉，留个入口
-        Button a11y = new Button(this);
-        a11y.setText("7. 无障碍回填开关（Chrome 回填" + (PasteService.ready() ? "已就绪）" : "未开启）"));
-        a11y.setOnClickListener(v -> {
-            try {
-                startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
-            } catch (Throwable t) {
-                Toast.makeText(this, "打不开无障碍设置：" + t, Toast.LENGTH_LONG).show();
-            }
-        });
-        root.addView(a11y);
+        TextView legend = new TextView(this);
+        legend.setTextSize(12f);
+        legend.setPadding(0, pad / 4, 0, 0);
+        legend.setText("4 = 点麦克风；5/6 = PDM 中继；7 = Chrome 回填用的无障碍（本机设置里没有该页面）");
+        root.addView(legend);
 
         // 按钮有 6 个 + 状态行较长，电视机型分辨率下会溢出，套一层 ScrollView
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
@@ -260,6 +239,70 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 统一样式的按钮：电视上默认全大写且字号偏小，这里显式改掉。 */
+    private Button btn(String text, Runnable action) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(15f);
+        b.setAllCaps(false);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setOnClickListener(v -> action.run());
+        return b;
+    }
+
+    /** 两个按钮等宽并排；right 传 null 就是占半行的单按钮。 */
+    private void addRow(LinearLayout parent, Button left, Button right) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        parent.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        // 固定行高，别让默认 48dp 的 minHeight 把 4 行按钮撑出屏
+        int h = (int) (42 * getResources().getDisplayMetrics().density);
+        row.addView(left, new LinearLayout.LayoutParams(0, h, 1f));
+        if (right != null) {
+            row.addView(right, new LinearLayout.LayoutParams(0, h, 1f));
+        }
+    }
+
+    /**
+     * 切换无障碍回填。
+     *
+     * 原来这里跳 android.settings.ACCESSIBILITY_SETTINGS，但这台 MIUI TV 的设置里
+     * 没有无障碍页面（resolve-activity 返回 No activity found），点了必然抛
+     * ActivityNotFoundException 并弹「打不开无障碍设置」。改成走 root 链直接改
+     * secure settings，见 A11yToggle。
+     */
+    private void toggleA11y() {
+        // 电视遥控/触摸注入一次按压有时会派发两次点击（实测开完立刻又关），
+        // 用一个较长的忙窗口挡住重复触发
+        if (a11yBusy) {
+            Log.i(TAG, "a11y toggle ignored (busy)");
+            return;
+        }
+        a11yBusy = true;
+        final boolean turnOn = !PasteService.ready();
+        a11yBtn.setEnabled(false);
+        relayNote = turnOn ? "正在开启无障碍回填（root 链）…" : "正在关闭无障碍回填…";
+        refreshStatus();
+        new Thread(() -> {
+            final boolean ok = A11yToggle.set(turnOn);
+            // 脚本执行完到系统绑上服务还要一两秒，刷新两次以拿到真实状态
+            main.postDelayed(() -> {
+                a11yBtn.setEnabled(true);
+                relayNote = ok
+                        ? ("无障碍回填已" + (turnOn ? "开启" : "关闭"))
+                        : "切换失败：root 链不可用（看 VoskA11y 日志）";
+                refreshStatus();
+            }, 2200L);
+            main.postDelayed(this::refreshStatus, 5000L);
+            main.postDelayed(() -> {
+                a11yBusy = false;
+                refreshStatus();
+            }, 3500L);
+        }, "a11y-toggle").start();
+    }
+
     private void refreshStatus() {
         StringBuilder sb = new StringBuilder();
 
@@ -298,6 +341,9 @@ public class MainActivity extends Activity {
         sb.append("录音来源：").append(relay ? "root 中继（PDM 麦克风）" : "系统 AudioRecord")
                 .append('\n');
 
+        sb.append("无障碍回填：").append(PasteService.ready() ? "已就绪（Chrome 结果会自动粘回）" : "未开启")
+                .append('\n');
+
         sb.append("服务类：").append(LocalRecognitionService.class.getName());
 
         if (relayNote != null && !relayNote.isEmpty()) {
@@ -305,6 +351,9 @@ public class MainActivity extends Activity {
         }
 
         status.setText(sb.toString());
+        if (a11yBtn != null) {
+            a11yBtn.setText(PasteService.ready() ? "7 无障碍：开" : "7 无障碍：关");
+        }
 
         Log.i(TAG, sb.toString().replace('\n', ' '));
     }
