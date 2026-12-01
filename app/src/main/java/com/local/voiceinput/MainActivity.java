@@ -54,8 +54,8 @@ public class MainActivity extends Activity {
         status.setPadding(0, pad / 3, 0, pad / 3);
         root.addView(status);
 
-        // 按钮统一两列：单列 7 个按钮在 1080p 电视上要滚很久，两列一屏能放下；
-        // 两列铺不满时补一个空白占位，保证左右对齐
+        // 按钮统一两列：单列按钮在 1080p 电视上要滚很久，两列一屏能放下；
+        // 两列铺不满时补一个空白占位，保证左右对齐（全部按钮都走 addGrid，没有整行按钮）
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
         grid.setPadding(0, pad / 4, 0, 0);
@@ -72,15 +72,14 @@ public class MainActivity extends Activity {
                 btn("4 语音录入", this::launchVoiceSearch),
                 relayBtn,
                 a11yBtn,
-                hotkeyBtn);
-        // 刷新是全局操作，单独占满一行
-        addFullRow(grid, btn("8 刷新状态", this::refreshStatus));
+                hotkeyBtn,
+                btn("8 刷新状态", this::refreshStatus));
 
         TextView legend = new TextView(this);
         legend.setTextSize(12f);
         legend.setPadding(0, pad / 4, 0, 0);
         legend.setText("4 = 点麦克风；5 = PDM 中继开关；6 = Chrome 回填用的无障碍；"
-                + "7 = 长按方向下 1.2 秒唤起语音（全局）");
+                + "7 = 长按方向下 1.2 秒唤起语音（全局）；8 = 重读状态");
         root.addView(legend);
 
         // 状态行较长，小分辨率机型仍可能溢出，套一层 ScrollView
@@ -307,16 +306,6 @@ public class MainActivity extends Activity {
             Button right = (i + 1 < cells.length) ? cells[i + 1] : null;
             addRow(parent, left, right);
         }
-    }
-
-    /** 整行一个按钮（用于按 8 刷新状态这类全局操作）。 */
-    private void addFullRow(LinearLayout parent, Button b) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        parent.addView(row, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        row.addView(b, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, rowHeight()));
     }
 
     /** 两个按钮等宽并排；right 传 null 时右侧补空白占位（保持左按钮只有半行宽）。 */
