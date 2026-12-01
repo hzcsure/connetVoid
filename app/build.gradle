@@ -2,6 +2,41 @@ plugins {
     id 'com.android.application'
 }
 
+// ── 固定签名 ──────────────────────────────────────────────────────────────
+// 目的：debug 与 release 用同一张证书，改一版就能 adb install -r，
+// 不必因为签名不一致而卸载（卸载会丢 40MB Vosk 模型、录音授权和默认识别服务设置）。
+// 来源优先级：环境变量（CI）> ../../secrets/keystore.properties（本地）。
+// 两处都找不到时回退 AGP 默认 debug 签名，保证别人 clone 下来仍能编译。
+def ksStore = null, ksStorePass = null, ksAlias = null, ksKeyPass = null
+def hasFixed = false
+
+def envKs = System.getenv('KEYSTORE_FILE')
+if (envKs && file(envKs).exists()) {
+    ksStore = file(envKs)
+    ksStorePass = System.getenv('KEYSTORE_PASSWORD')
+    ksAlias = System.getenv('KEY_ALIAS') ?: 'tvvoice'
+    ksKeyPass = System.getenv('KEY_PASSWORD') ?: ksStorePass
+    hasFixed = ksStorePass != null
+} else {
+    def localProps = file('../../secrets/keystore.properties')
+    if (localProps.exists()) {
+        def p = new Properties()
+        localProps.withInputStream { p.load(it) }
+        def f = file('../../secrets/' + p.getProperty('storeFile'))
+        if (f.exists()) {
+            ksStore = f
+            ksStorePass = p.getProperty('storePassword')
+            ksAlias = p.getProperty('keyAlias')
+            ksKeyPass = p.getProperty('keyPassword')
+            hasFixed = true
+        }
+    }
+}
+if (!hasFixed) {
+    logger.lifecycle("[sign] 未找到固定 keystore，回退默认 debug 签名")
+}
+// ─────────────────────────────────────────────────────────────────────────
+
 android {
     namespace 'com.local.voiceinput'
     compileSdk 34
@@ -24,8 +59,27 @@ android {
         buildConfig true
     }
 
+    signingConfigs {
+        if (hasFixed) {
+            fixed {
+                storeFile ksStore
+                storePassword ksStorePass
+                keyAlias ksAlias
+                keyPassword ksKeyPass
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (hasFixed) {
+                signingConfig signingConfigs.fixed
+            }
+        }
         release {
+            if (hasFixed) {
+                signingConfig signingConfigs.fixed
+            }
             minifyEnabled false
         }
     }

@@ -5,3 +5,8 @@ local.properties
 *.iml
 .idea/
 app/src/main/assets/model/
+
+# 签名材料，绝不入库
+*.jks
+*.keystore
+keystore.properties

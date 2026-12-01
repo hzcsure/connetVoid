@@ -35,10 +35,31 @@ jobs:
           du -sh app/src/main/assets/model
           ls app/src/main/assets/model
 
-      - name: 缓存 debug 签名证书
-        # runner 每次都是干净的，AGP 会重新生成 ~/.android/debug.keystore，
-        # 导致同一个 App 前后两次 CI 产物签名不同、装机必须先卸载。
-        # 缓存住这张证书，签名就稳定了（缓存 7 天不用会被清理，届时仍需卸载一次）。
+      - name: 还原固定签名证书
+        # 固定签名是交付前提：签名一变，装机就必须卸载，会顺带丢掉 40MB Vosk 模型、
+        # 录音授权和默认语音识别服务设置。证书以 base64 存在仓库 secret 里。
+        # 未配置 secret 时降级为 AGP 默认 debug 签名（仍能出包，但签名不稳定）。
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          set -e
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning::未配置 KEYSTORE_B64，本次产物签名不稳定"
+            exit 0
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/tv-voice.jks"
+          keytool -list -keystore "$RUNNER_TEMP/tv-voice.jks" \
+            -storepass "$KEYSTORE_PASSWORD" -alias tvvoice >/dev/null
+          {
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/tv-voice.jks"
+            echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "KEY_ALIAS=tvvoice"
+            echo "KEY_PASSWORD=$KEYSTORE_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: 兜底：缓存默认 debug 签名
+        # 仅在 secret 未配置时生效，避免 runner 每次重新生成 debug.keystore。
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
