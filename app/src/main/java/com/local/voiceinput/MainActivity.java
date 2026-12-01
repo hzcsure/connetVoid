@@ -22,9 +22,14 @@ public class MainActivity extends Activity {
     private static final int REQ_AUDIO = 1001;
     private static final int REQ_VOICE = 1002;
 
+    private static final String PREFS = "voice";
+    private static final String KEY_HOTKEY = "hotkey_on";
+
     private TextView status;
     private Button a11yBtn;
+    private Button hotkeyBtn;
     private boolean a11yBusy;
+    private boolean hotkeyBusy;
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean modelReady = false;
 
@@ -60,12 +65,15 @@ public class MainActivity extends Activity {
         addRow(grid, btn("5 启动中继", this::startRelay),
                 btn("6 停止中继", this::stopRelay));
         a11yBtn = btn("7 无障碍：关", this::toggleA11y);
-        addRow(grid, a11yBtn, btn("8 刷新状态", this::refreshStatus));
+        hotkeyBtn = btn("8 热键：关", this::toggleHotkey);
+        addRow(grid, a11yBtn, hotkeyBtn);
+        addRow(grid, btn("9 刷新状态", this::refreshStatus), null);
 
         TextView legend = new TextView(this);
         legend.setTextSize(12f);
         legend.setPadding(0, pad / 4, 0, 0);
-        legend.setText("4 = 点麦克风；5/6 = PDM 中继；7 = Chrome 回填用的无障碍（本机设置里没有该页面）");
+        legend.setText("4 = 点麦克风；5/6 = PDM 中继；7 = Chrome 回填用的无障碍；"
+                + "8 = 长按方向下 1.2 秒唤起语音（全局）");
         root.addView(legend);
 
         // 按钮有 6 个 + 状态行较长，电视机型分辨率下会溢出，套一层 ScrollView
@@ -77,6 +85,7 @@ public class MainActivity extends Activity {
             requestAudioPermission();
         }
         autoStartRelay();
+        autoStartHotkey();
     }
 
     /** 诊断行之外的临时提示（启动结果等），refreshStatus 时一并显示。 */
@@ -303,6 +312,60 @@ public class MainActivity extends Activity {
         }, "a11y-toggle").start();
     }
 
+    /**
+     * 全局热键开关：长按方向下键唤起语音录入。
+     *
+     * 不能用「确认+下」——实测这台电视的确认/返回键不产生 evdev 事件，
+     * 被小米 input HAL 直接吞掉，见 HotkeyLauncher 的注释。
+     */
+    private void toggleHotkey() {
+        if (hotkeyBusy) {
+            Log.i(TAG, "hotkey toggle ignored (busy)");
+            return;
+        }
+        hotkeyBusy = true;
+        final boolean turnOn = !hotkeyOn();
+        hotkeyBtn.setEnabled(false);
+        relayNote = turnOn ? "正在启动全局热键…" : "正在停止全局热键…";
+        refreshStatus();
+        new Thread(() -> {
+            final boolean ok = turnOn ? HotkeyLauncher.start().ok : HotkeyLauncher.stop();
+            main.postDelayed(() -> {
+                hotkeyBtn.setEnabled(true);
+                hotkeyBusy = false;
+                if (ok) {
+                    setHotkeyOn(turnOn);
+                    relayNote = turnOn
+                            ? "全局热键已开启：任意界面长按方向下 1.2 秒唤起语音"
+                            : "全局热键已关闭";
+                } else {
+                    relayNote = "热键切换失败：root 链不可用（看 VoskHotkey 日志）";
+                }
+                refreshStatus();
+            }, turnOn ? 1500L : 800L);
+        }, "hotkey-toggle").start();
+    }
+
+    /** 默认开启：用户要的就是这个能力，关掉后下次进界面也不会自动拉起。 */
+    private boolean hotkeyOn() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_HOTKEY, true);
+    }
+
+    private void setHotkeyOn(boolean on) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_HOTKEY, on).apply();
+    }
+
+    /** 进界面时按开关状态拉起监听进程；已在跑时 start 脚本会自己跳过。 */
+    private void autoStartHotkey() {
+        if (!hotkeyOn()) {
+            return;
+        }
+        new Thread(() -> {
+            HotkeyLauncher.Result r = HotkeyLauncher.start();
+            Log.i(TAG, "hotkey autostart: " + r.message);
+        }, "hotkey-autostart").start();
+    }
+
     private void refreshStatus() {
         StringBuilder sb = new StringBuilder();
 
@@ -344,15 +407,19 @@ public class MainActivity extends Activity {
         sb.append("无障碍回填：").append(PasteService.ready() ? "已就绪（Chrome 结果会自动粘回）" : "未开启")
                 .append('\n');
 
-        sb.append("服务类：").append(LocalRecognitionService.class.getName());
+        sb.append("全局热键：").append(hotkeyOn() ? "开 —— 长按方向下 1.2 秒唤起语音" : "关")
+                .append('\n');
 
         if (relayNote != null && !relayNote.isEmpty()) {
-            sb.append("\n\n").append(relayNote);
+            sb.append("\n").append(relayNote);
         }
 
         status.setText(sb.toString());
         if (a11yBtn != null) {
             a11yBtn.setText(PasteService.ready() ? "7 无障碍：开" : "7 无障碍：关");
+        }
+        if (hotkeyBtn != null) {
+            hotkeyBtn.setText(hotkeyOn() ? "8 热键：开" : "8 热键：关");
         }
 
         Log.i(TAG, sb.toString().replace('\n', ' '));
