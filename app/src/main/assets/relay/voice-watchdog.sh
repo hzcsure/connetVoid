@@ -4,9 +4,24 @@
 export PATH=/system/bin:/system/xbin:/vendor/bin
 
 D=/sdcard/voice
+LOG_MAX=524288          # 与 voice-daemon2.sh 共用 daemon.log，同样的轮转阈值
+LOG_KEEP=200
 mkdir -p $D
 chmod 755 $D
-log() { echo "$(date +%H:%M:%S) $*" >> $D/daemon.log; }
+
+# 本脚本只在启停/拉起时写日志，频率极低，每写一行检查一次即可
+trim_log() {
+  sz=$(/system/bin/ls -l $D/daemon.log 2>/dev/null | /system/bin/awk '{print $5}')
+  [ -z "$sz" ] && return
+  [ "$sz" -le $LOG_MAX ] && return
+  /system/bin/tail -n $LOG_KEEP $D/daemon.log > $D/daemon.log.tmp \
+    && /system/bin/mv -f $D/daemon.log.tmp $D/daemon.log
+}
+
+log() {
+  echo "$(date +%H:%M:%S) $*" >> $D/daemon.log
+  trim_log
+}
 
 # 单实例：已有活着的看门狗就退出
 if [ -f $D/watchdog.pid ]; then
