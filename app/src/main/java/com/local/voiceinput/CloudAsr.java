@@ -39,6 +39,12 @@ final class CloudAsr {
     /** TeleSpeech 先回来后，再多等 SenseVoice 这么久拿更准的结果。 */
     private static final long SENSE_GRACE_MS = 400;
 
+    /** 密钥形态：旧系统 sk-，2026-12 新密钥系统改发 pk-，两种都收。 */
+    private static boolean keyLike(String s) {
+        return s != null && s.length() > 20
+                && (s.startsWith("sk-") || s.startsWith("pk-"));
+    }
+
     private CloudAsr() { }
 
     /** 优先读运行时 Key 文件，其次读编译期注入的值（本地调试用）。 */
@@ -52,7 +58,7 @@ final class CloudAsr {
                     String line = r.readLine();
                     if (line != null) {
                         line = line.trim();
-                        if (line.startsWith("sk-") && line.length() > 20) return line;
+                        if (keyLike(line)) return line;
                     }
                 } finally {
                     r.close();
@@ -60,7 +66,7 @@ final class CloudAsr {
             }
         } catch (Throwable ignored) { }
         String baked = BuildConfig.ASR_KEY;
-        if (baked != null && baked.startsWith("sk-") && baked.length() > 20) return baked;
+        if (keyLike(baked)) return baked;
         return null;
     }
 
